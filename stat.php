@@ -10,10 +10,6 @@
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>
     <link rel="stylesheet" type="text/css" href="/css/travelMapping.css"/>
     <link rel="shortcut icon" type="image/png" href="/favicon.png">
-    <!-- jQuery -->
-    <script src="http://code.jquery.com/jquery-1.11.0.min.js"></script>
-    <!-- TableSorter -->
-    <script src="/lib/jquery.tablesorter.min.js"></script>
     <title>Traveler Statistics</title>
     <style type="text/css">
         table.rankingstable {
@@ -32,19 +28,9 @@
         }
     </style>
     <?php require $_SERVER['DOCUMENT_ROOT'] . "/lib/tmphpfuncs.php" ?>
+    <?php tm_common_js(); ?>
 </head>
 <body>
-<script type="text/javascript">
-    $(document).ready(function () {
-        $(".rankingstable").tablesorter({
-            sortList: [[0, 0]],
-            headers: {0: {sorter: false}}
-        });
-        $('td').filter(function () {
-            return this.innerHTML.match(/^[0-9\s\.,%]+$/);
-        }).css('text-align', 'right');
-    });
-</script>
 <?php require $_SERVER['DOCUMENT_ROOT'] . "/lib/tmheader.php"; ?>
 <h1>Traveler Statistics</h1>
 <?php tm_user_select_form("\"\""); ?>
@@ -52,13 +38,7 @@
     <?php
     $totalMileage = round(tm_sum_column("overallMileageByRegion", "activeMileage"), 2);
     $totalPreviewMileage = round(tm_sum_column("overallMileageByRegion", "activePreviewMileage"), 2);
-//    if ($tmuser == TM_NO_USER) {
-//        echo "<form id=\"userselect\" action=\"\"><p>\n";
-//        echo "<label>Current User: </label>\n";
-//        tm_user_select();
-//        echo "<input type=\"submit\" value=\"Select User\" />\n";
-//        echo "</p></form>\n";
-//    }else{
+    if ($tmuser != TM_NO_USER) {
         echo <<<HTML
             <tr><td colspan="2">
                 <table class="gratable" id="usertable">
@@ -69,81 +49,126 @@
 HTML;
         echo "<tr onClick=\"window.document.location='/user?u={$tmuser}';\">";
         $sql = <<<SQL
-                            SELECT
-                              traveler,
-                              ROUND(SUM(COALESCE(co.activeMileage, 0)), 2) AS clinchedMileage,
-                              round(SUM(coalesce(co.activeMileage, 0)) / $totalMileage * 100, 2) AS percentage
-                            FROM clinchedOverallMileageByRegion co
-                            GROUP BY co.traveler ORDER BY clinchedMileage DESC;
+SELECT
+    co.traveler,
+    ROUND(SUM(COALESCE(co.activeMileage, 0)), 2) AS clinchedMileage,
+    ROUND(SUM(COALESCE(co.activeMileage, 0)) / $totalMileage * 100, 2) AS percentage,
+    le.includeInRanks
+FROM 
+    clinchedOverallMileageByRegion co
+JOIN 
+    listEntries le ON co.traveler = le.traveler
+GROUP BY 
+    co.traveler, le.includeInRanks
+ORDER BY 
+    clinchedMileage DESC;
 SQL;
         $res = tmdb_query($sql);
         $row = tm_fetch_user_row_with_rank($res, 'clinchedMileage');
         echo "<td>{$row['traveler']}</td>";
-        echo "<td>".tm_convert_distance($row['clinchedMileage'])." of ".tm_convert_distance($totalMileage)." ";
+        $style = 'style="background-color: '.tm_color_for_amount_traveled($row['clinchedMileage'],$totalMileage).';"';
+        echo "<td ".$style.">".tm_convert_distance($row['clinchedMileage'])." of ".tm_convert_distance($totalMileage)." ";
 	tm_echo_units();
 	echo " ({$row['percentage']}%)</td>";
-        echo "<td>{$row['rank']}</td>";
+	if ($row['includeInRanks'] == "1") {
+	    echo "<td>{$row['rank']}</td>";
+	}
+	else {
+	    echo "<td>NR</td>";
+	}
 
         $sql = <<<SQL
-                            SELECT
-                              traveler,
-                              ROUND(SUM(COALESCE(co.activePreviewMileage, 0)), 2) AS clinchedMileage,
-                              round(SUM(coalesce(co.activePreviewMileage, 0)) / $totalPreviewMileage * 100, 2) AS percentage
-                            FROM clinchedOverallMileageByRegion co
-                            GROUP BY co.traveler ORDER BY clinchedMileage DESC;
+SELECT
+    co.traveler,
+    ROUND(SUM(COALESCE(co.activePreviewMileage, 0)), 2) AS clinchedMileage,
+    ROUND(SUM(COALESCE(co.activePreviewMileage, 0)) / $totalPreviewMileage * 100, 2) AS percentage,
+    le.includeInRanks
+FROM 
+    clinchedOverallMileageByRegion co
+JOIN 
+    listEntries le ON co.traveler = le.traveler
+GROUP BY 
+    co.traveler, le.includeInRanks
+ORDER BY 
+    clinchedMileage DESC;
 SQL;
         $res = tmdb_query($sql);
         $row = tm_fetch_user_row_with_rank($res, 'clinchedMileage');
-        echo "<td>".tm_convert_distance($row['clinchedMileage'])." of ".tm_convert_distance($totalPreviewMileage)." ";
+        $style = 'style="background-color: '.tm_color_for_amount_traveled($row['clinchedMileage'],$totalPreviewMileage).';"';
+        echo "<td ".$style.">".tm_convert_distance($row['clinchedMileage'])." of ".tm_convert_distance($totalPreviewMileage)." ";
 	tm_echo_units();
 	echo " ({$row['percentage']}%)</td>";
-        echo "<td>{$row['rank']}</td>";
+	if ($row['includeInRanks'] == "1") {
+	    echo "<td>{$row['rank']}</td>";
+	}
+	else {
+	    echo "<td>NR</td>";
+	}
         echo <<<HTML
                     </tr>
                     </tbody></table>
             </td></tr>
 HTML;
-//    }
+    }
     ?>
     <tr>
         <td>
-            <table class="gratable tablesorter rankingstable">
+            <table class="sortable gratable rankingstable">
                 <thead>
                 <tr>
                     <th colspan="5">Travels in Active Systems</th>
                 </tr>
                 <tr>
-                    <th class="sortable">Rank</th>
-                    <th class="sortable">Username</th>
-                    <th class="sortable">Distance Traveled (<?php tm_echo_units(); ?>)</th>
-                    <th class="sortable">%</th>
+                    <th>Rank</th>
+                    <th>Username</th>
+                    <th>Distance Traveled (<?php tm_echo_units(); ?>)</th>
+                    <th>%</th>
                 </tr>
                 </thead>
                 <tbody>
                 <?php
                 $sql = <<<SQL
-            SELECT
-              traveler,
-              ROUND(SUM(COALESCE(co.activeMileage, 0)), 2) AS clinchedMileage,
-              round(SUM(coalesce(co.activeMileage, 0)) / $totalMileage * 100, 2) AS percentage
-            FROM clinchedOverallMileageByRegion co
-            GROUP BY co.traveler ORDER BY clinchedMileage DESC;
+SELECT
+    co.traveler,
+    ROUND(SUM(COALESCE(co.activeMileage, 0)), 2) AS clinchedMileage,
+    ROUND(SUM(COALESCE(co.activeMileage, 0)) / $totalMileage * 100, 2) AS percentage,
+    le.includeInRanks,
+    le.description
+FROM 
+    clinchedOverallMileageByRegion co
+JOIN 
+    listEntries le ON co.traveler = le.traveler
+GROUP BY 
+    co.traveler, le.includeInRanks
+ORDER BY 
+    clinchedMileage DESC;
 SQL;
                 $res = tmdb_query($sql);
-                $rank = 1;
+                $rank = 0;
                 while ($row = $res->fetch_assoc()) {
+                    if ($row['includeInRanks'] == "1") {
+                        $rank++;
+                        $ranktd = "<td>".$rank."</td>";
+                    }
+                    else {
+                        $ranktd = "<td title=\"user ".$row['traveler']." specified as unranked\">&nbsp;</td>";
+                    }
                     if ($row['traveler'] == $tmuser) {
                         $highlight = 'user-highlight';
                     } else {
                         $highlight = '';
                     }
-		    $print_distance = tm_convert_distance($row['clinchedMileage']);
+                    $travttip = "";
+                    if ($row['description']) {
+                       $travttip = " title=\"".$row['description']."\"";
+                    }
+                    $print_distance = tm_convert_distance($row['clinchedMileage']);
+                    $style = 'style="text-align: right; background-color: '.tm_color_for_amount_traveled($row['clinchedMileage'],$totalMileage).';"';
                     echo <<<HTML
                 <tr class="$highlight" onClick="window.document.location='/user?u={$row['traveler']}';">
-                <td>{$rank}</td><td>{$row['traveler']}</td><td>{$print_distance}</td><td>{$row['percentage']}%</td>
+                {$ranktd}<td {$travttip}>{$row['traveler']}</td><td {$style}>{$print_distance}</td><td {$style} data-sort="{$row['percentage']}">{$row['percentage']}%</td>
                 </tr>
 HTML;
-                    $rank++;
                 }
                 $res->free();
 
@@ -152,43 +177,62 @@ HTML;
             </table>
         </td>
         <td>
-            <table class="gratable tablesorter rankingstable">
+            <table class="sortable gratable rankingstable">
                 <thead>
                 <tr>
                     <th colspan="5">Travels in Active and Preview Systems</th>
                 </tr>
                 <tr>
-                    <th class="sortable">Rank</th>
-                    <th class="sortable">Username</th>
-                    <th class="sortable">Distance Traveled (<?php tm_echo_units(); ?>)</th>
-                    <th class="sortable">%</th>
+                    <th>Rank</th>
+                    <th>Username</th>
+                    <th>Distance Traveled (<?php tm_echo_units(); ?>)</th>
+                    <th>%</th>
                 </tr>
                 </thead>
                 <tbody>
                 <?php
                 $sql = <<<SQL
-            SELECT
-              traveler,
-              ROUND(SUM(COALESCE(co.activePreviewMileage, 0)), 2) AS clinchedMileage,
-              round(SUM(coalesce(co.activePreviewMileage, 0)) / $totalPreviewMileage * 100, 2) AS percentage
-            FROM clinchedOverallMileageByRegion co
-            GROUP BY co.traveler ORDER BY clinchedMileage DESC;
+SELECT
+    co.traveler,
+    ROUND(SUM(COALESCE(co.activePreviewMileage, 0)), 2) AS clinchedMileage,
+    ROUND(SUM(COALESCE(co.activePreviewMileage, 0)) / $totalPreviewMileage * 100, 2) AS percentage,
+    le.includeInRanks,
+    le.description
+FROM 
+    clinchedOverallMileageByRegion co
+JOIN 
+    listEntries le ON co.traveler = le.traveler
+GROUP BY 
+    co.traveler, le.includeInRanks
+ORDER BY 
+    clinchedMileage DESC;
 SQL;
                 $res = tmdb_query($sql);
-                $rank = 1;
+                $rank = 0;
                 while ($row = $res->fetch_assoc()) {
+                    if ($row['includeInRanks'] == "1") {
+                        $rank++;
+                        $ranktd = "<td>".$rank."</td>";
+                    }
+                    else {
+                        $ranktd = "<td title=\"user ".$row['traveler']." specified as unranked\">&nbsp;</td>";
+                    }
                     if ($row['traveler'] == $tmuser) {
                         $highlight = 'user-highlight';
                     } else {
                         $highlight = '';
                     }
-		    $print_distance = tm_convert_distance($row['clinchedMileage']);
+                    $travttip = "";
+                    if ($row['description']) {
+                       $travttip = " title=\"".$row['description']."\"";
+                    }
+                    $print_distance = tm_convert_distance($row['clinchedMileage']);
+                    $style = 'style="text-align: right; background-color: '.tm_color_for_amount_traveled($row['clinchedMileage'],$totalPreviewMileage).';"';
                     echo <<<HTML
                 <tr class="$highlight" onClick="window.document.location='/user?u={$row['traveler']}';">
-                <td>{$rank}</td><td>{$row['traveler']}</td><td>{$print_distance}</td><td>{$row['percentage']}%</td>
+                {$ranktd}<td {$travttip}>{$row['traveler']}</td><td {$style}>{$print_distance}</td><td {$style} data-sort="{$row['percentage']}">{$row['percentage']}%</td>
                 </tr>
 HTML;
-                    $rank++;
                 }
                 $res->free();
 

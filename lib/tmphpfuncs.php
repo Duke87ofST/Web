@@ -1,27 +1,27 @@
-<!-- /lib/tmphbfuncs.php: common PHP functionality for Travel Mapping -->
+<!-- /lib/tmphpfuncs.php: common PHP functionality for Travel Mapping -->
 <?php
 /*
-     PHP to include in any Travel Mapping page that needs to access the DB.
+   PHP to include in any Travel Mapping page that needs to access the DB.
 
-     This parses the dbname= query string parameter to override the
-     default DB (TravelMapping), but no longer stores it in a cookie
-     since this functionality would be used only rarely.  Other DB
-     connection parameters can also be specified with the QS
-     parameters dbuser, dbpasswd, and dbhost.
+   This parses the dbname= query string parameter to override the
+   default DB (TravelMapping), but no longer stores it in a cookie
+   since this functionality would be used only rarely.  Other DB
+   connection parameters can also be specified with the QS
+   parameters dbuser, dbpasswd, and dbhost.
 
-     It then attempts to connect to the mysql DB on localhost with that
-     name using the mysqli interface.  On failure, an error message is
-     displayed.
+   It then attempts to connect to the mysql DB on localhost with that
+   name using the mysqli interface.  On failure, an error message is
+   displayed.
 
-     Also parses other commonly used QS parameters and places the values
-     in PHP variables.
+   Also parses other commonly used QS parameters and places the values
+   in PHP variables.
 
-     This would normally be included at the start of the page, right 
-     around the <title> element.
-*/
+   This would normally be included at the start of the page, right 
+   around the <title> element.
+ */
 
 // always attempt to establish a connection to the db, allow QS parameters
-// to override defaults, which come from the 5 lines of tm.conf (which
+// to override defaults, which come from the 7 lines of tm.conf (which
 // is not in source code control to protect the information there)
 //
 // IMPORTANT: this file should also not be accessible through the 
@@ -33,16 +33,23 @@
 
 
 $tmconffile = fopen($_SERVER['DOCUMENT_ROOT']."/lib/tm.conf", "r");
+$tmmode_p = chop(fgets($tmconffile));
 $tmdbname = chop(fgets($tmconffile));
 $tmdbuser = chop(fgets($tmconffile));
 $tmdbpasswd = chop(fgets($tmconffile));
 $tmdbhost = chop(fgets($tmconffile));
-
-// Google Maps API Key
-$gmaps_api_key = chop(fgets($tmconffile));
+// HERE maps API id and code
+$tmhereid = chop(fgets($tmconffile));
+$tmherecode = chop(fgets($tmconffile));
+// Thunderforest Maps API key
+$tmtfkey = chop(fgets($tmconffile));
+// Mapbox access token
+$tmmbtoken = chop(fgets($tmconffile));
+// Jawg maps token
+$tmjawgtoken = chop(fgets($tmconffile));
 fclose($tmconffile);
 
-if (array_key_exists("dbname", $_GET) && ctype_alpha($_GET['dbname'])) {
+if (array_key_exists("dbname", $_GET) && ctype_alnum($_GET['dbname'])) {
     $tmdbname = $_GET['dbname'];
 }
 
@@ -62,7 +69,23 @@ if (array_key_exists("dbhost", $_GET)) {
 $tmsqldebug = FALSE;
 
 if (array_key_exists("sqldebug", $_GET)) { 
-   $tmsqldebug = TRUE;
+    $tmsqldebug = TRUE;
+}
+
+// capitalized/singular versions of mode
+$tmMode_p = ucwords($tmmode_p);
+$tmmode_s = substr($tmmode_p, 0, -1);
+$tmMode_s = ucwords($tmmode_s);
+
+// list file repo directory name
+$tmlistdir = "list_files";
+$tmlistext = "list";
+if ($tmmode_s == "railway") {
+   $tmlistdir = "rlist_files";
+   $tmlistext = "rlist";
+}
+else if ($tmmode_s == "ski trails") {
+   $tmlistdir = "slist_files";
 }
 
 // get other common QS parameters
@@ -77,10 +100,11 @@ echo "<!-- mysqli connecting to database ".$tmdbname." on ".$tmdbhost." -->\n";
 mysqli_report(MYSQLI_REPORT_STRICT);
 try {
     $tmdb = new mysqli($tmdbhost, $tmdbuser, $tmdbpasswd, $tmdbname);
+    $tmdb->set_charset('utf8');
 }
 catch ( Exception $e ) {
-   echo "<h1 style='color: red'>Failed to connect to database ".$tmdbname." on ".$tmdbhost." Please try again later.</h1>";
-   exit;
+    echo "<h1 style='color: red'>Failed to connect to database ".$tmdbname." on ".$tmdbhost." Please look <a href=\"https://travelmapping.github.io/\">here</a> for possible updates.</h1>";
+    exit;
 }
 
 // function to combine a query with a little error check
@@ -135,20 +159,40 @@ function tm_region_select($multiple) {
     global $tmdb;
 
     if ($multiple) {
-        echo "<select name=\"rg[]\" multiple=\"multiple\">\n";
+        echo "<select id=\"regions\" name=\"rg[]\" multiple=\"multiple\">\n";
     }
     else {
-        echo "<select name=\"rg\">\n";
+        echo "<select id=\"region\" name=\"rg\">\n";
     }
     $regions = tm_qs_multi_or_comma_to_array("rg");
     echo "<option value=\"null\">[None Selected]</option>\n";
-    $res = tmdb_query("SELECT * FROM regions WHERE code IN (SELECT region FROM routes) ORDER BY country;");
+    $lastCountry = "None Yet";
+    $inOptGroup = FALSE;
+    //$res = tmdb_query("SELECT * FROM regions WHERE code IN (SELECT region FROM routes) ORDER BY country;");
+    $res = tmdb_query("select regions.code as rcode, regions.name as rname, regions.country as ccode, c.name as cname, counts.rcount from regions join (select  regions.country, count(regions.country) as rcount from regions left join countries as c on regions.country = c.code where regions.code in (select region from routes)  group by regions.country) as counts left join countries as c on regions.country = c.code where regions.code in (select region from routes) and regions.country = counts.country order by c.name, regions.name;");
     while ($row = $res->fetch_assoc()) {
-        echo "<option value=\"".$row['code']."\"";
-        if (in_array($row['code'], $regions)) {
+        // see if we're in a new country group
+	if ($lastCountry != $row['ccode']) {
+	    // close old optgroup if in one
+	    if ($inOptGroup) {
+		echo "</optgroup>";
+		$inOptGroup = FALSE;
+	    }
+	    // open new optgroup if a multi-region country
+	    if ($row['rcount'] > 1) {
+		echo "<optgroup label=\"".$row['cname']."\">";
+		$inOptGroup = TRUE;
+	    }
+	}
+	$lastCountry = $row['ccode'];
+        echo "<option value=\"".$row['rcode']."\"";
+        if (in_array($row['rcode'], $regions)) {
             echo " selected=\"selected\"";
         }
-	echo ">".$row['name']."</option>\n";
+	echo ">".$row['rname']."</option>\n";
+    }
+    if ($inOptGroup) {
+        echo "</optgroup>";
     }
     $res->free();
     echo "</select>\n";
@@ -159,10 +203,10 @@ function tm_system_select($multiple) {
     global $tmdb;
 
     if ($multiple) {
-        echo "<select name=\"sys[]\" multiple=\"multiple\">\n";
+        echo "<select id=\"systems\" name=\"sys[]\" multiple=\"multiple\">\n";
     }
     else {
-        echo "<select name=\"sys\">\n";
+        echo "<select id=\"system\" name=\"sys\">\n";
     }
     $systems = tm_qs_multi_or_comma_to_array("sys");
     echo "<option value=\"null\">[None Selected]</option>\n";
@@ -182,7 +226,7 @@ function tm_system_select($multiple) {
 function tm_user_select() {
     global $tmdb;
     global $tmuser;
-    echo "<select name=\"u\">\n";
+    echo "<select name=\"u\" id=\"tmuserselect\">\n";
     echo "<option value=\"null\">[None Selected]</option>\n";
     $res = tmdb_query("SELECT DISTINCT traveler FROM clinchedOverallMileageByRegion ORDER by traveler ASC;");
     while ($row = $res->fetch_assoc()) {
@@ -202,7 +246,7 @@ function tm_user_select() {
 function tm_units_select() {
     global $tmunits;
     global $tm_supported_units;
-    echo "<select name=\"units\">\n";
+    echo "<select name=\"units\" id=\"tmunitsselect\">\n";
     foreach ($tm_supported_units as $unit => $conv) {
         echo "<option value=\"".$unit."\"";
         if ($unit == $tmunits) {
@@ -224,10 +268,29 @@ function tm_user_select_form($action = "\".\"") {
     echo "</p></form>\n";
 }
 
+// function to generate the current position checkbox and label
+function tm_position_checkbox() {
+
+    echo "<input id=\"posCheckbox\" type=\"checkbox\" name=\"posCheckbox\" checked onclick=\"posCheckboxChanged();\" />&nbsp;<span id=\"posCheckboxLabel\">Mark Current Location</span>";
+
+}
+
 // function to get a count from a table of rows matching a "where" clause
 function tm_count_rows($table, $clause) {
     global $tmdb;
     $sql_command = "SELECT COUNT(*) AS c FROM ".$table." ".$clause.";";
+    $res = tmdb_query($sql_command);
+    $row = $res->fetch_assoc();
+    $ans = $row['c'];
+    $res->free();
+    return $ans;
+}
+
+// function to get a count of distinct rows with entries of the given
+// column name, and matching a "where" clause
+function tm_count_distinct_rows($table, $column, $clause) {
+    global $tmdb;
+    $sql_command = "SELECT COUNT(DISTINCT ".$column.") AS c FROM ".$table." ".$clause.";";
     $res = tmdb_query($sql_command);
     $row = $res->fetch_assoc();
     $ans = $row['c'];
@@ -266,6 +329,13 @@ function tm_sum_column_where($table, $column, $where) {
     return $ans;
 }
 
+// Function to generate a "Dismiss" button that hides the DOM element
+// with the given id when pressed
+function tm_dismiss_button($id) {
+
+    echo "<input type=\"button\" onclick=\"document.getElementById('".$id."').style.display = 'none';\" value=\"Dismiss\" />";
+}
+
 // Function to retrieve the name of a region by code from the DB
 function tm_region_code_to_name($code) {
     global $tmdb;
@@ -301,12 +371,12 @@ function tm_qs_multi_or_comma_to_array($param) {
     $array = array();
     if (array_key_exists($param, $_GET)) {
         if (is_array($_GET[$param])) {
-          foreach ($_GET[$param] as $p) {
-            $array = array_merge($array, explode(',',$p));
-          }
+            foreach ($_GET[$param] as $p) {
+		$array = array_merge($array, explode(',',$p));
+            }
         }
         else {
-          $array = explode(",", $_GET[$param]);
+            $array = explode(",", $_GET[$param]);
         }
     }
     return array_diff($array, array("null"));
@@ -324,24 +394,45 @@ function tm_generate_custom_colors_array() {
         foreach ($customColors as $customColor) {
             $colorEntry = array();
             $colorEntry = explode(':',$customColor);
-            echo "customColorCodes[".$colorNum."] = { name: \"".$colorEntry[0]."\", unclinched: \"".$colorEntry[1]."\", clinched: \"".$colorEntry[2]."\" };\n";
-            $colorNum = $colorNum + 1;
+	    // 3 fields means a CSS specification for clinched and unclinched
+	    // follow the tier or system name, 2 fields means a TM predefined
+	    // color name (from the colorCodes array) follows
+	    if (count($colorEntry) == 3) {
+		echo "customColorCodes[".$colorNum."] = { name: \"".$colorEntry[0]."\", unclinched: \"".$colorEntry[1]."\", clinched: \"".$colorEntry[2]."\" };\n";
+		$colorNum = $colorNum + 1;
+	    }
+	    else if (count($colorEntry) == 2) {
+		echo "customColorCodes[".$colorNum."] = { name: \"".$colorEntry[0]."\", TMcolor: \"".$colorEntry[1]."\" };\n";
+		$colorNum = $colorNum + 1;
+	    }
         }
     }
+}
+
+// function to generate hsl color specifications based on an amount
+// traveled and a total distance, should be kept consistent with
+// colorForAmountTraveled in tmjsfuncs.js
+function tm_color_for_amount_traveled($traveled, $total) {
+
+    if ($total == 0) return "#ffffff";
+    $l = "80%";
+    if ($traveled == 0) $l = "70%";
+    if (number_format($traveled, 2) == number_format($total, 2)) $l = "70%";
+    return "hsl( " . (240*$traveled/$total) . ", 70%, " . $l . ")";
 }
 
 // get the timestamp of most recent DB update
 function tm_update_time() {
     global $tmdb;
     global $tmdbname;
-    $sql_command = "SELECT create_time FROM information_schema.tables WHERE TABLE_SCHEMA = '".$tmdbname."' ORDER BY create_time DESC;";
+    $sql_command = "SELECT CREATE_TIME FROM information_schema.tables WHERE TABLE_SCHEMA = '".$tmdbname."' ORDER BY CREATE_TIME DESC;";
     global $tmsqldebug;
     if ($tmsqldebug) {
         echo "<!-- SQL: ".$sql_command." -->\n";
     }
     $res = tmdb_query($sql_command);
     $row = $res->fetch_assoc();
-    $ans = $row['create_time'];
+    $ans = $row['CREATE_TIME'];
     $res->free();
     return $ans;
 }
@@ -351,28 +442,72 @@ function tm_update_time() {
 // associative array) as the value associated with a new key 'rank'.
 function tm_fetch_user_row_with_rank($res, $rankBy) {
     global $tmuser;
-    $nextRank = 1;
-    $rank = 1;
+    $nextRank = 0;
+    $rank = 0;
     $score = 0;
     $row = array();
+    $row['traveler'] = NULL;
     while($row['traveler'] != $tmuser && $row = $res->fetch_assoc()) {
         if ($score != $row[$rankBy]) {
             $score = $row[$rankBy];
             $rank = $nextRank;
         }
-        $nextRank++;
+        if ($row['includeInRanks'] == "1") {
+            $nextRank++;
+        }
         //error_log("($rank, {$row['traveler']}, {$row[$rankBy]})");
     }
-    $row['rank'] = $rank;
-    return $row;
+    if ($row) {
+        $row['rank'] = ($rank+1);
+        return $row;
+    }
+    else {
+        $row = array();
+        $row['traveler'] = $tmuser;
+        $row[$rankBy] = 0;
+	// this is a bit of a hack, as the user might be a "ranked" user
+	// but we don't want to show rankings for users with 0 in the
+	// "rankBy" statistic
+        $row['includeInRanks'] = "0";
+        return $row;
+    }
+}
+
+// simply return the current traveler inside a span with the
+// class TMuserText so it can automatically update when user is
+// changed
+function tm_echo_tmuser() {
+    global $tmuser;
+    echo '<span class="TMuserText">'.$tmuser.'</span>';
+}
+
+
+// Function to echo the description from the listEntries table
+// corresponding to the current user
+function tm_echo_user_description($center = false) {
+    global $tmdb;
+    global $tmuser;
+    $res = tmdb_query("SELECT description FROM listEntries WHERE traveler='".$tmuser."';");
+    $row = $res->fetch_assoc();
+    $ans = $row['description'];
+    $res->free();
+    if ($ans) {
+        echo "<div class=\"text\"";
+	if ($center) {
+	   echo " style=\"text-align:center\"";
+	}
+	echo ">User description: ".$ans."</div>\n";
+    }
 }
 
 // additional metric/non-metric units support functions
 
-// simply return the string representation
+// simply return the string representation of the currently-selected
+// units inside a span with the class TMunitsText so it can
+// automatically update when units are changed
 function tm_echo_units() {
     global $tmunits;
-    echo $tmunits;
+    echo '<span class="TMunitsText">'.$tmunits.'</span>';
 }
 
 // convert to the currently-selected units
@@ -381,6 +516,25 @@ function tm_convert_distance($mileage) {
     global $tmunits;
     global $tm_supported_units;
     return number_format($mileage * $tm_supported_units[$tmunits], 2, '.', '');
+}
+
+// convert to the currently-selected units, always using commas, no
+// fractional part
+function tm_convert_distance_wholenum($mileage) {
+
+    global $tmunits;
+    global $tm_supported_units;
+    return number_format($mileage * $tm_supported_units[$tmunits], 0, '.', ',');
+}
+
+// return a string representation of a percentage to 2 digits of precision
+// with a check for divide by 0
+function tm_percent($num, $den) {
+
+   if ($den == 0) {
+      return "-.--";
+   }
+   return "".round($num/$den*100, 2);
 }
 
 // validate a string as a possible "root": must be letters, followed by
@@ -393,15 +547,57 @@ function tm_validate_root($root) {
     }
     $array = explode('.', $root);
     if (count($array) != 2) {
-       return "noregion.root";
+	return "noregion.root";
     }
     if (!ctype_alpha($array[0])) {
-       return "badregion.root";
+	return "badregion.root";
     }
     if (!ctype_alnum($array[1])) {
-       return "badroute.root";
+	return "badroute.root";
     }
     return $root;
+}
+
+// function to generate code to import all needed JS for Leaflet, jQuery,
+// TableSorter, etc.
+function tm_common_js() {
+
+    global $tmhereid;
+    global $tmherecode;
+    global $tmtfkey;
+    global $tmmbtoken;
+    global $tmjawgtoken;
+    global $tmdbname;
+    
+    echo "<!-- tm_common_js from tmphpfuncs.php START -->\n";
+    echo "<!-- Map API functionality -->\n";
+    echo "<script type=\"text/javascript\">\n";
+    echo "var here_map_id = \"".$tmhereid."\";\n";
+    echo "var here_map_code = \"".$tmherecode."\";\n";
+    echo "var tf_map_key = \"".$tmtfkey."\";\n";
+    //echo "var mapbox_token = \"".$tmmbtoken."\";\n";
+    echo "var jawg_map_token = \"".$tmjawgtoken."\";\n";
+    echo "var tmdbname = \"".$tmdbname."\";\n";
+    echo "</script>\n";
+
+    echo <<<END
+  <link rel="stylesheet" href="/leaflet-1.9.4/leaflet.css" />
+  <script src="/leaflet-1.9.4/leaflet.js"></script>
+  <!-- important when updating leaflet-providers: use the version in
+       the fork https://github.com/TravelMapping/leaflet-providers
+       which includes the TMBlank tiles.  Use fetch-upstream there
+       to get the latest and install leaflet-providers.js from the fork -->
+  <script src="/leaflet-1.9.4/leaflet-providers.js"></script>
+  <!-- script type="text/javascript" src="https://maps.stamen.com/js/tile.stamen.js?v1.3.0"></script> -->
+  <!-- jQuery -->
+  <script src="https://ajax.googleapis.com/ajax/libs/jquery/3.3.1/jquery.min.js"></script>
+  <script src="https://ajax.googleapis.com/ajax/libs/jqueryui/1.12.1/jquery-ui.min.js"></script>
+  <!-- clipboard.js -->
+  <script src="https://cdn.jsdelivr.net/npm/clipboard@2/dist/clipboard.min.js"></script>
+  <!-- sortable https://github.com/tofsjonas/sortable -->
+  <script src="/lib/sortable.js" type="text/javascript"></script>
+END;
+    echo "<!-- tm_common_js from tmphpfuncs.php END -->\n";
 }
 
 // functions from http://stackoverflow.com/questions/834303/startswith-and-endswith-functions-in-php
